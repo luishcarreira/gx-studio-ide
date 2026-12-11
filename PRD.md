@@ -18,6 +18,17 @@ Reduzir a dependência da interface tradicional do GeneXus no trabalho diário c
 
 No editor, os arquivos apresentados ao usuário representam partes dos objetos da KB. A edição pelo terminal depende da capacidade do agente de usar o MCP. Um diretório espelho para agentes que dependem do sistema de arquivos é uma evolução possível.
 
+## Recortes planejados e evoluções propostas
+
+As [propostas OpenSpec do roadmap](ROADMAP.md#propostas-das-próximas-etapas) detalham entregas futuras; seus critérios ainda não representam funcionalidades aceitas.
+
+- **Partes adicionais:** a primeira entrega de Rules, Events e Variables será somente leitura, nas combinações tipo/parte confirmadas no MCP. A edição atual de Source de Procedure permanece independente. A escrita nas demais partes continua no objetivo da v0.1.0 e requer um recorte posterior com contrato e aceite próprios.
+- **Navegação:** o inspetor proposto inclui voltar e avançar na sessão, preservando posição e rascunhos ao seguir uma dependência.
+- **Recuperação:** propõe-se recuperar o último checkpoint confirmado após reinício, reler a KB e comparar divergências antes de salvar. A recuperação não grava automaticamente na KB.
+- **Busca por conteúdo:** propõe-se localizar texto literal nas partes suportadas, indicar cobertura e abrir ocorrências verificadas. A viabilidade depende da busca oferecida pelo MCP; um índice persistente próprio exige decisão separada. Sua latência deve ser medida separadamente da meta de pesquisa no índice local.
+
+Histórico de navegação, recuperação após reinício e busca por conteúdo são expansões planejadas, sem inclusão automática no aceite obrigatório da v0.1.0. Os critérios detalhados estão nos respectivos deltas OpenSpec.
+
 ## Metas iniciais de desempenho
 
 | Indicador | Meta |

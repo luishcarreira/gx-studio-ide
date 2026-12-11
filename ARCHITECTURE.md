@@ -39,3 +39,13 @@ A importação de XPZ identifica o arquivo, a KB e o ambiente de destino antes d
 ## Agentes
 
 O terminal inicia as CLIs instaladas pelo usuário e aproveita a autenticação de cada uma. A configuração do MCP deve identificar a mesma KB selecionada no aplicativo. A viabilidade do modo `shared-host` e seus efeitos sobre sessão e concorrência serão verificados na versão fixada. O espelhamento de objetos no filesystem fica para uma decisão posterior, pois introduz sincronização e conflitos próprios. [Genexus18MCP e Nexus-IDE](https://github.com/lennix1337/Genexus18MCP/tree/main/src/nexus-ide)
+
+## Decisões propostas para as próximas entregas
+
+Estas decisões estão descritas nos [designs OpenSpec](ROADMAP.md#propostas-das-próximas-etapas) e ainda dependem de implementação e aceite:
+
+- **Inspeção e partes:** consultas sob demanda no núcleo Rust, modelos vinculados à sessão, objeto e parte e normalização MCP no adaptador. Novas partes começam em leitura; o histórico de navegação vive na sessão.
+- **Rascunhos:** checkpoints JSON versionados e atômicos no diretório de dados do aplicativo, identificados por KB, ambiente, objeto e parte, com base e token. Recuperar exige releitura; checkpoint inválido não é apagado silenciosamente. O último checkpoint confirmado define a garantia após interrupção inesperada. A confirmação de escrita na KB não pode apagar edições locais posteriores ao texto enviado.
+- **Operações:** build e importação XPZ compartilham controle Rust de concorrência, identidade e estado. Uma operação ativa impede troca de KB e operações incompatíveis. Estado indeterminado exige consulta ou reconciliação explícita antes de repetição; a desconexão não prova falha nem autoriza repetição automática.
+- **Terminal:** o modo isolado já apresentou `BusyReject` com dois Workers. Antes de habilitar o fluxo, validar compartilhamento ou transferência explícita de acesso exclusivo. Cada terminal conserva seu contexto de origem; a troca de KB da interface não redireciona a CLI. A IDE gerencia apenas seus próprios processos e configurações temporárias.
+- **Busca por conteúdo:** priorizar capacidade remota confirmada, com cobertura explícita, respostas isoladas por consulta e invalidação após alterações conhecidas. A ausência de suporte bloqueia esse recorte até nova decisão; não introduz SQLite ou varredura integral automaticamente.

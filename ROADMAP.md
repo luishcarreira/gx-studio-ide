@@ -42,5 +42,21 @@ Os testes prévios do MCP em algumas KBs são o ponto de partida. A primeira eta
 
 1. Aplicar a proposta [Fluxo de Procedures no desktop](openspec/changes/validate-desktop-procedure-workflow/proposal.md) para diagnosticar a criação e completar o aceite de criação, edição e releitura.
 2. Concluir o aceite de navegação no Windows com seletores nativos, reabertura após reiniciar, homônimos e fechamento durante uma leitura. Aplicar a proposta [Visualização da estrutura de Transactions](openspec/changes/view-transaction-structure/proposal.md) para consultar atributos e Source em modo somente leitura. Planejar as demais funções do inspetor, as partes editáveis e o aceite de concorrência em propostas próprias.
-3. Detalhar build, XPZ e terminal em propostas por fluxo, na ordem das etapas 3 a 5. Cada proposta deve registrar o contrato do MCP aplicável e os cenários de aceite da etapa.
+3. Implementar as propostas de build, XPZ e terminal abaixo, na ordem das etapas 3 a 5, após confirmar o contrato MCP de cada fluxo. Os arquivos de planejamento não representam implementação ou aceite concluído.
 4. Consolidar o aceite e as medições da v0.1.0 conforme a etapa 6.
+
+### Propostas das próximas etapas
+
+As três primeiras propostas priorizam consulta da lógica e continuidade do trabalho. As pendências das propostas existentes continuam sendo acompanhadas em suas próprias tarefas, sem duplicação. A busca por conteúdo depende de investigação do MCP antes da implementação.
+
+| Ordem | Proposta | Relação com o roadmap |
+| --- | --- | --- |
+| 1 | [Inspetor e dependências](openspec/changes/inspect-object-dependencies/proposal.md) | Etapa 2; inclui histórico de navegação da sessão |
+| 2 | [Leitura de partes adicionais](openspec/changes/read-additional-object-parts/proposal.md) | Etapa 2; Rules, Events e Variables conforme suporte, inicialmente em leitura |
+| 3 | [Recuperação de rascunhos e comparação](openspec/changes/recover-drafts-and-compare/proposal.md) | Evolução proposta da edição; inclui recuperação após reinício |
+| 4 | [Build e acompanhamento da saída](openspec/changes/run-builds-and-follow-output/proposal.md) | Etapa 3 |
+| 5 | [Importação e exportação XPZ](openspec/changes/import-export-xpz/proposal.md) | Etapa 4 |
+| 6 | [Terminal com agentes](openspec/changes/integrate-agent-terminal/proposal.md) | Etapa 5; depende de acesso compartilhado validado ou transferência exclusiva |
+| 7 | [Busca por conteúdo](openspec/changes/search-object-content/proposal.md) | Evolução proposta; depende de capacidade de busca confirmada |
+
+Cada diretório contém `proposal.md`, `design.md`, `tasks.md` e o delta de especificação em `specs/`. O [plano de features](docs/plano-proximas-features.md) registra a motivação e a ordem sugerida. Recuperação persistente e busca por conteúdo são evoluções propostas, sem mudar automaticamente o compromisso de entrega da v0.1.0.
