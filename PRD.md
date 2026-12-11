@@ -8,9 +8,9 @@ Reduzir a dependência da interface tradicional do GeneXus no trabalho diário c
 
 | Área | O que a v0.1.0 deve permitir | Critério de aceite |
 | --- | --- | --- |
-| Configuração | Selecionar a instalação do GeneXus 18, a KB, o ambiente e a conexão com o MCP | Abrir uma KB de teste no ambiente escolhido e identificar falhas de conexão ou incompatibilidades na interface |
-| Explorador | Navegar por módulos e listar, pesquisar e abrir objetos | Encontrar um objeto por nome e distinguir resultados homônimos pelo módulo e tipo |
-| Editor | Criar objetos e visualizar, editar e salvar as partes suportadas pelo tipo, como Source, Rules, Events e Variables | Criar uma Procedure, salvar uma alteração e confirmar a persistência reabrindo o objeto a partir da KB |
+| Configuração | Selecionar a instalação do GeneXus 18, o executável do MCP e a pasta da KB com seletores nativos, escolher o ambiente, salvar caminhos das instalações e reabrir projetos recentes | Abrir uma KB de teste no ambiente escolhido, identificar falhas de conexão ou incompatibilidades na interface e reabrir a KB pelo histórico após reiniciar a IDE |
+| Explorador | Expandir módulos e submódulos em uma árvore redimensionável e localizar objetos com busca rápida | Abrir um objeto pela árvore ou com `Ctrl+P` e distinguir homônimos pelo módulo e tipo |
+| Editor | Trabalhar com vários objetos em abas e criar, visualizar, editar e salvar as partes suportadas pelo tipo, como Source, Rules, Events e Variables | Alternar entre abas preservando a posição de leitura, criar uma Procedure, salvar uma alteração e confirmar a persistência em uma releitura da KB |
 | Inspetor | Consultar propriedades, atributos, tabelas, estruturas e dependências disponíveis para o objeto | Inspecionar os metadados retornados pelo GeneXus e abrir uma dependência identificada |
 | Build | Executar build de objeto, Build All e Rebuild All e acompanhar a saída | Ver o alvo e o ambiente, acompanhar os logs e distinguir sucesso, falha e perda de conexão enquanto a interface continua utilizável |
 | XPZ | Importar e exportar objetos em arquivos locais | Importar um XPZ de teste na KB selecionada, atualizar o explorador e exportar um objeto que possa ser reimportado em uma KB de teste |
