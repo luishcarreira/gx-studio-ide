@@ -9,6 +9,83 @@ async fn connect(scenario: &str) -> Result<Gateway, crate::mcp::AppError> {
     Gateway::connect(launcher(scenario), Path::new("test-kb")).await
 }
 
+#[tokio::test]
+async fn reads_transaction_structure_by_identity_and_preserves_declared_order() {
+    let sessions = Sessions::default();
+    let session = sessions.replace(connect("transaction").await.unwrap()).await;
+    let read = |object| {
+        let sessions = &sessions;
+        async move { sessions.read_transaction_structure(session.id, &object).await }
+    };
+    let loaded = read(ObjectId::Guid("guid-a".into())).await.unwrap();
+    let loaded = serde_json::to_value(loaded).unwrap();
+    assert!(loaded["source"].as_str().unwrap().starts_with("CustomerId* : NUMERIC(4)\r\n"));
+    assert_eq!(
+        loaded["nodes"],
+        serde_json::json!([
+            { "kind": "attribute", "name": "CustomerId", "isKey": true },
+            { "kind": "level", "name": "Item", "children": [
+                { "kind": "attribute", "name": "ItemId", "isKey": true },
+                { "kind": "attribute", "name": "ItemName", "isKey": false }
+            ] },
+            { "kind": "attribute", "name": "CustomerName", "isKey": false }
+        ]),
+    );
+    let other = read(ObjectId::Path("Sales/Customer".into())).await.unwrap();
+    assert_eq!(serde_json::to_value(other).unwrap()["nodes"][0]["name"], "SalesCustomerId");
+    let empty = read(ObjectId::Path("Sales/Empty".into())).await.unwrap();
+    assert_eq!(serde_json::to_value(empty).unwrap()["nodes"], serde_json::json!([]));
+    for (path, kind) in [
+        ("Sales/Invalid", ErrorKind::InvalidResponse),
+        ("Sales/Truncated", ErrorKind::StructureUnavailable),
+    ] {
+        assert_eq!(read(ObjectId::Path(path.into())).await.unwrap_err().kind, kind);
+    }
+    sessions.close(Some(session.id)).await.unwrap();
+    assert_eq!(read(ObjectId::Guid("guid-a".into())).await.unwrap_err().kind, ErrorKind::StaleSession);
+}
+
+#[tokio::test]
+async fn creates_and_verifies_a_procedure_then_rejects_a_stale_save() {
+    let sessions = Sessions::default();
+    let session = sessions.replace(connect("writes").await.unwrap()).await;
+    let object = sessions.create_procedure(session.id, "Example").await.unwrap();
+    let original = sessions.read_draft(session.id, &object.id).await.unwrap();
+    assert_eq!(original.source, "");
+    let saved = sessions
+        .save_source(session.id, &object.id, &original, "// primeiro")
+        .await
+        .unwrap();
+    assert_eq!(saved.source, "// primeiro\n");
+    let error = sessions
+        .save_source(session.id, &object.id, &original, "// rascunho antigo")
+        .await
+        .unwrap_err();
+    assert_eq!(error.kind, ErrorKind::Conflict);
+    assert_eq!(sessions.read(session.id, &object.id).await.unwrap(), "// primeiro\n");
+    sessions.close(Some(session.id)).await.unwrap();
+}
+
+#[tokio::test]
+async fn reports_a_write_as_saved_only_when_the_kb_confirms_the_source() {
+    for (scenario, kind, persisted) in [
+        ("write-race", ErrorKind::Conflict, "// outro cliente"),
+        ("write-unconfirmed", ErrorKind::UnconfirmedWrite, "// alterado pelo backend"),
+    ] {
+        let sessions = Sessions::default();
+        let session = sessions.replace(connect(scenario).await.unwrap()).await;
+        let object = sessions.create_procedure(session.id, "Example").await.unwrap();
+        let base = sessions.read_draft(session.id, &object.id).await.unwrap();
+        let error = sessions
+            .save_source(session.id, &object.id, &base, "// rascunho")
+            .await
+            .unwrap_err();
+        assert_eq!(error.kind, kind);
+        assert_eq!(sessions.read(session.id, &object.id).await.unwrap(), persisted);
+        sessions.close(Some(session.id)).await.unwrap();
+    }
+}
+
 fn launcher(scenario: &str) -> Command {
     let mut launcher = Command::new("node");
     launcher
@@ -52,6 +129,7 @@ async fn opens_pages_and_reads_a_disambiguated_object() {
         .await
         .unwrap();
     assert_eq!(next.objects[0].module, "Sales");
+    assert_eq!(next.objects[0].parent_path.as_deref(), Some("Sales"));
     assert_eq!(
         gateway.read(&next.objects[0].id).await.unwrap(),
         "Print Sales"
@@ -69,6 +147,7 @@ async fn classifies_gateway_failures_and_keeps_payloads_private() {
         ("invalid", ErrorKind::InvalidResponse),
         ("offline", ErrorKind::Disconnected),
         ("backend-error", ErrorKind::GeneXus),
+        ("indexing", ErrorKind::GeneXus),
     ] {
         let gateway = connect(scenario).await.unwrap();
         let error = gateway.list(None, false, 0, 10).await.err().unwrap();

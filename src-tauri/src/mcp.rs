@@ -1,7 +1,7 @@
 use base64::{Engine, engine::general_purpose::STANDARD};
 use rmcp::{
     RoleClient, ServiceExt,
-    model::{CallToolRequestParams, CallToolResult},
+    model::{CallToolRequestParams, CallToolResult, ClientConfig, ProtocolVersion},
     service::{Peer, RunningService, ServiceError},
     transport::TokioChildProcess,
 };
@@ -33,6 +33,9 @@ pub enum ErrorKind {
     Timeout,
     Preferences,
     InvalidInput,
+    Conflict,
+    UnconfirmedWrite,
+    StructureUnavailable,
 }
 
 #[derive(Debug, Serialize)]
@@ -78,6 +81,8 @@ pub struct GxObject {
     pub kind: String,
     pub module: String,
     pub path: Option<String>,
+    #[serde(rename = "parentPath")]
+    pub parent_path: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -96,6 +101,8 @@ struct WireObject {
     kind: String,
     module: Option<String>,
     path: Option<String>,
+    #[serde(rename = "parentPath")]
+    parent_path: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -125,13 +132,85 @@ struct SourcePart {
     version_token: Option<String>,
 }
 
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SourceDraft {
+    pub source: String,
+    pub version_token: Option<String>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct TransactionStructure {
+    nodes: Vec<StructureNode>,
+    source: String,
+}
+
+#[derive(Debug, PartialEq, Serialize)]
+#[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
+enum StructureNode {
+    Level { name: String, children: Vec<StructureNode> },
+    Attribute { name: String, is_key: bool },
+}
+
+fn structure_nodes<'a>(
+    lines: &mut impl Iterator<Item = &'a str>,
+    depth: usize,
+) -> Result<Vec<StructureNode>, AppError> {
+    if depth > 128 {
+        return Err(AppError::invalid_response());
+    }
+    let mut nodes = Vec::new();
+    while let Some(line) = lines.next() {
+        if line == "}" && depth > 0 {
+            return Ok(nodes);
+        }
+        let node = if let Some((name, _)) = line.split_once(':') {
+            let name = name.trim();
+            let key_name = name.strip_suffix('*');
+            StructureNode::Attribute {
+                name: structure_name(key_name.unwrap_or(name))?,
+                is_key: key_name.is_some(),
+            }
+        } else {
+            let name = structure_name(line)?;
+            if lines.next() != Some("{") {
+                return Err(AppError::invalid_response());
+            }
+            let children = structure_nodes(lines, depth + 1)?;
+            StructureNode::Level { name, children }
+        };
+        nodes.push(node);
+    }
+    if depth > 0 {
+        return Err(AppError::invalid_response());
+    }
+    Ok(nodes)
+}
+
+fn structure_name(name: &str) -> Result<String, AppError> {
+    let name = name.trim();
+    if name.is_empty() || name.contains(|c: char| c.is_whitespace() || matches!(c, '{' | '}' | '*')) {
+        return Err(AppError::invalid_response());
+    }
+    Ok(name.to_owned())
+}
+
+pub(crate) fn source_for_save(source: &str) -> String {
+    let mut text = source.replace("\r\n", "\n").replace('\r', "\n");
+    if !text.is_empty() && !text.ends_with('\n') {
+        text.push('\n');
+    }
+    text
+}
+
 pub struct Gateway {
-    service: Mutex<Option<RunningService<RoleClient, ()>>>,
+    service: Mutex<Option<RunningService<RoleClient, ClientConfig>>>,
     peer: Peer<RoleClient>,
     pub environment: String,
     pub environment_version: Option<String>,
     pub genexus_version: Option<String>,
     pub version: String,
+    pub can_write_procedures: bool,
 }
 
 impl Gateway {
@@ -158,7 +237,9 @@ impl Gateway {
             .stderr(Stdio::null())
             .spawn()
             .map_err(|_| startup_error())?;
-        let mut service = ().serve(transport).await.map_err(|_| startup_error())?;
+        // Genexus18MCP 4.8.0 supports initialize with the November 2025 revision.
+        let client = ClientConfig::default().with_protocol_version(ProtocolVersion::V_2025_11_25);
+        let mut service = client.serve(transport).await.map_err(|_| startup_error())?;
         let peer = service.peer().clone();
         let version = peer
             .peer_info()
@@ -199,17 +280,21 @@ impl Gateway {
             } else {
                 None
             };
-            Ok((environment, genexus_version))
+            let can_write_procedures = version == "4.8.0"
+                && ["genexus_create", "genexus_edit"].iter()
+                    .all(|name| tools.iter().any(|tool| tool.name == *name));
+            Ok((environment, genexus_version, can_write_procedures))
         }.await;
 
         match setup {
-            Ok((environment, genexus_version)) => Ok(Self {
+            Ok((environment, genexus_version, can_write_procedures)) => Ok(Self {
                 service: Mutex::new(Some(service)),
                 peer,
                 environment: environment.environment,
                 environment_version: environment.version,
                 genexus_version,
                 version,
+                can_write_procedures,
             }),
             Err(error) => {
                 let _ = service.close().await;
@@ -252,7 +337,7 @@ impl Gateway {
         limit: u32,
     ) -> Result<Page, AppError> {
         let mut args = json!({ "kb": KB, "query": term, "sort": "lastUpdate", "limit": limit,
-            "fields": ["guid", "name", "type", "module", "path"] });
+            "fields": ["guid", "name", "type", "module", "path", "parentPath"] });
         if let Some(cursor) = cursor {
             args["cursor"] = json!(cursor);
         }
@@ -264,7 +349,49 @@ impl Gateway {
     }
 
     pub async fn read(&self, object: &ObjectId) -> Result<String, AppError> {
-        let mut args = json!({ "kb": KB, "type": "Procedure", "part": "Source" });
+        Ok(self.read_draft(object, false).await?.source)
+    }
+
+    pub async fn read_transaction_structure(
+        &self,
+        object: &ObjectId,
+    ) -> Result<TransactionStructure, AppError> {
+        let mut args = json!({ "kb": KB, "type": "Transaction", "part": "Structure", "limit": 0 });
+        match object {
+            ObjectId::Guid(id) => args["guid"] = json!(id),
+            ObjectId::Path(path) => args["path"] = json!(path),
+        }
+        let value = call(&self.peer, "genexus_read", args).await?;
+        if gateway_truncated(&value) || value["truncated"] == true {
+            return Err(AppError::new(
+                ErrorKind::StructureUnavailable,
+                "A estrutura excede o limite de resposta do Gateway.",
+            ));
+        }
+        if value["part"] != "Structure" {
+            return Err(AppError::invalid_response());
+        }
+        let empty = value["isEmpty"].as_bool();
+        let part: SourcePart = parse(value)?;
+        let source = if part.is_base64 {
+            STANDARD
+                .decode(&part.source)
+                .ok()
+                .and_then(|bytes| String::from_utf8(bytes).ok())
+                .ok_or_else(AppError::invalid_response)?
+        } else {
+            part.source
+        };
+        let mut lines = source.lines().map(str::trim).filter(|line| !line.is_empty());
+        let nodes = structure_nodes(&mut lines, 0)?;
+        if empty != Some(nodes.is_empty()) {
+            return Err(AppError::invalid_response());
+        }
+        Ok(TransactionStructure { nodes, source })
+    }
+
+    pub async fn read_draft(&self, object: &ObjectId, refresh: bool) -> Result<SourceDraft, AppError> {
+        let mut args = json!({ "kb": KB, "type": "Procedure", "part": "Source", "refresh": refresh });
         match object {
             ObjectId::Guid(id) => args["guid"] = json!(id),
             ObjectId::Path(path) => args["path"] = json!(path),
@@ -310,7 +437,10 @@ impl Gateway {
             };
             if !page.truncated {
                 source.push_str(&fragment);
-                return Ok(source);
+                return Ok(SourceDraft {
+                    source,
+                    version_token: first_version,
+                });
             }
             source.push_str(
                 fragment
@@ -325,6 +455,78 @@ impl Gateway {
             if limit == 0 {
                 limit = 100;
             }
+        }
+    }
+
+    pub async fn create_procedure(&self, name: &str) -> Result<GxObject, AppError> {
+        self.require_write_support()?;
+        let result = call(&self.peer, "genexus_create", json!({
+            "kb": KB, "action": "object", "type": "Procedure", "name": name,
+        })).await.map_err(|error| match error.kind {
+            ErrorKind::Timeout | ErrorKind::Disconnected | ErrorKind::InvalidResponse =>
+                AppError::new(ErrorKind::UnconfirmedWrite,
+                    "O resultado da criação é desconhecido. Consulte a KB antes de criar novamente."),
+            _ => error,
+        })?;
+        let unconfirmed = || AppError::new(ErrorKind::UnconfirmedWrite,
+            "A criação não pôde ser confirmada. Consulte a KB antes de criar novamente.");
+        let id = result["id"].as_str().filter(|id| !id.is_empty()).ok_or_else(unconfirmed)?;
+        if result["type"] != "Procedure" || result["name"] != name {
+            return Err(unconfirmed());
+        }
+        // Create returns the SDK entity ID. Resolve the GUID through the public object read.
+        let path = format!("Root Module/{name}");
+        let object = call(&self.peer, "genexus_read", json!({
+            "kb": KB, "type": "Procedure", "path": path,
+        })).await.map_err(|_| unconfirmed())?;
+        let identity = &object["identity"];
+        let guid = identity["guid"].as_str().filter(|guid| !guid.is_empty()).ok_or_else(unconfirmed)?;
+        let matches_entity_id = id.parse::<i64>().is_ok_and(|id| identity["entityId"].as_i64() == Some(id));
+        if object["name"] != name || (!guid.eq_ignore_ascii_case(id) && !matches_entity_id) {
+            return Err(unconfirmed());
+        }
+        Ok(GxObject {
+            id: ObjectId::Guid(guid.into()),
+            name: name.into(),
+            kind: "Procedure".into(),
+            module: String::new(),
+            path: Some(path),
+            parent_path: Some("Root Module".into()),
+        })
+    }
+
+    pub async fn write_source(&self, object: &ObjectId, version: &str, source: &str) -> Result<(), AppError> {
+        self.require_write_support()?;
+        let ObjectId::Guid(target) = object else {
+            return Err(AppError::new(ErrorKind::InvalidInput, "A gravação exige o GUID da Procedure."));
+        };
+        let result = call_envelope(&self.peer, "genexus_edit", json!({
+            "kb": KB, "name": target, "type": "Procedure", "part": "Source",
+            "mode": "full", "content": source, "expectedVersion": version,
+            "verifyMode": "exact", "requireObjectSave": true, "confirm": true,
+        })).await.map_err(|error| {
+            if error.kind == ErrorKind::Conflict {
+                return error;
+            }
+            AppError::new(ErrorKind::UnconfirmedWrite, format!(
+                "O Gateway não confirmou o Source salvo. Revise o conteúdo da KB antes de tentar novamente. {}",
+                error.message
+            ))
+        })?;
+        if result["saved"] == true && result["verified"] == true {
+            Ok(())
+        } else {
+            Err(AppError::new(ErrorKind::UnconfirmedWrite,
+                "O Gateway não confirmou o Source salvo. Revise o conteúdo da KB antes de tentar novamente."))
+        }
+    }
+
+    fn require_write_support(&self) -> Result<(), AppError> {
+        if self.can_write_procedures {
+            Ok(())
+        } else {
+            Err(AppError::new(ErrorKind::ToolMissing,
+                "A escrita de Procedures requer Genexus18MCP 4.8.0 com as ferramentas de criação e edição disponíveis."))
         }
     }
 }
@@ -385,8 +587,9 @@ fn parse_page(value: Value, cursor: bool) -> Result<Page, AppError> {
                 id,
                 name: object.name,
                 kind: object.kind,
-                module: object.module.unwrap_or_default(),
+                module: object.module.or_else(|| object.parent_path.clone()).unwrap_or_default(),
                 path: object.path,
+                parent_path: object.parent_path,
             })
         })
         .collect::<Result<Vec<_>, AppError>>()?;
@@ -410,6 +613,14 @@ fn parse_page(value: Value, cursor: bool) -> Result<Page, AppError> {
 }
 
 async fn call(peer: &Peer<RoleClient>, name: &str, args: Value) -> Result<Value, AppError> {
+    let mut value = call_envelope(peer, name, args).await?;
+    if matches!(value["status"].as_str(), Some("ok" | "partial")) && value["result"].is_object() {
+        value = value["result"].take();
+    }
+    Ok(value)
+}
+
+async fn call_envelope(peer: &Peer<RoleClient>, name: &str, args: Value) -> Result<Value, AppError> {
     let request = CallToolRequestParams::new(name.to_owned()).with_arguments(
         args.as_object()
             .cloned()
@@ -435,6 +646,7 @@ fn payload(response: CallToolResult) -> Result<Value, AppError> {
             value["status"]
                 .as_str()
                 .is_some_and(|s| s.eq_ignore_ascii_case("error"))
+                || value["code"] == "IndexNotReady"
                 || value["success"] == false
                 || (!value["error"].is_null() && value["error"] != false)
         });
@@ -446,22 +658,22 @@ fn payload(response: CallToolResult) -> Result<Value, AppError> {
         let code = code.filter(|code| {
             code.len() <= 64 && code.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
         });
+        if code == Some("StaleObject") {
+            return Err(AppError::new(ErrorKind::Conflict,
+                "A Procedure mudou na KB. Revise o Source atual antes de salvar."));
+        }
         let message = match code {
             Some("IndexNotReady") => {
-                "O GeneXus ainda está indexando a KB. Tente a busca novamente em instantes.".into()
+                "O GeneXus ainda está indexando a KB. Tente novamente em instantes.".into()
             }
             Some(code) => format!("O GeneXus recusou a operação ({code})."),
             None => "O GeneXus recusou a operação.".into(),
         };
         return Err(AppError::new(ErrorKind::GeneXus, message));
     }
-    let mut value = parsed
+    parsed
         .filter(Value::is_object)
-        .ok_or_else(AppError::invalid_response)?;
-    if matches!(value["status"].as_str(), Some("ok" | "partial")) && value["result"].is_object() {
-        value = value["result"].take();
-    }
-    Ok(value)
+        .ok_or_else(AppError::invalid_response)
 }
 
 fn service_error(error: ServiceError) -> AppError {

@@ -15,6 +15,8 @@ flowchart LR
 
 ## Responsabilidades
 
+O núcleo grava os caminhos das instalações e até dez KBs recentes em `preferences.json`. Cada entrada guarda os caminhos usados na última abertura confirmada da KB. O histórico pode ser usado na tela de abertura após reiniciar a IDE.
+
 - **Interface desktop** apresenta a KB e o ambiente ativos, o explorador, o editor, a inspeção de objetos, o terminal e a saída de build. Exibe o estado de operações em andamento e falhas acionáveis.
 - **Núcleo Rust** gerencia a sessão, aplica as regras para operações na KB e coordena o editor, o build e os processos dos agentes. Comandos da interface chamam o MCP diretamente pelo núcleo, sem depender de um LLM.
 - **Integração MCP** traduz operações da IDE para o contrato da versão fixada do Genexus18MCP. O MCP roda como dependência externa do GX Studio. O [contrato de leitura](docs/MCP.md) registra as ferramentas e o transporte usados. A primeira versão suportada será fixada após o aceite com uma instalação real.

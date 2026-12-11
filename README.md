@@ -15,6 +15,8 @@ A primeira versão tem Windows como plataforma-alvo, Rust no núcleo da aplicaç
 
 A primeira entrega implementa conexão com uma KB, navegação por módulos, busca e leitura do Source de Procedures. Consulte o [contrato da integração](docs/MCP.md) para ver a referência usada e o roteiro de aceite com uma KB real.
 
+Com Genexus18MCP 4.8.0, **Nova Procedure** cria um objeto na raiz da KB ativa. Abra uma Procedure, edite o Source e use **Salvar** ou `Ctrl+S`. Quando a KB mudou desde a leitura, o editor mantém o rascunho e mostra o Source atual para revisão. Consulte os resultados e as pendências do aceite em uma KB de teste no Windows no [contrato da integração](docs/MCP.md).
+
 ## Executar no Windows
 
 1. Tenha GeneXus 18, a KB de teste e o Genexus18MCP instalados. O Gateway instalado precisa ter `worker/GxMcp.Worker.exe` ao lado.

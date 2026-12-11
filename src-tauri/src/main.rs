@@ -7,13 +7,20 @@ use tauri::{Manager, RunEvent};
 
 fn main() {
     tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
         .manage(Runtime::default())
         .invoke_handler(tauri::generate_handler![
             commands::load_preferences,
+            commands::pick_path,
+            commands::save_installations,
             commands::open_session,
             commands::list_objects,
             commands::search_objects,
             commands::read_object_part,
+            commands::read_procedure_draft,
+            commands::read_transaction_structure,
+            commands::create_procedure,
+            commands::save_procedure_source,
             commands::close_session,
         ])
         .build(tauri::generate_context!())

@@ -6,10 +6,13 @@ let selected = false;
 const scenario = process.argv[2];
 const exitMarker = process.argv[3];
 if (exitMarker) process.on("exit", () => writeFileSync(exitMarker, "exited"));
-const names = ["genexus_kb", "genexus_list_objects", "genexus_query", "genexus_read", "genexus_whoami"];
+const names = ["genexus_kb", "genexus_list_objects", "genexus_query", "genexus_read", "genexus_whoami", "genexus_create", "genexus_edit"];
+let created = false;
+let source = "";
+let version = 0;
 const rows = [
   { guid: "guid-a", name: "Calculate", module: "Billing", path: "Billing/Calculate", type: "Procedure" },
-  { guid: "guid-b", name: "Calculate", module: "Sales", path: "Sales/Calculate", type: "Procedure" },
+  { guid: "guid-b", name: "Calculate", parentPath: "Sales", path: "Sales/Calculate", type: "Procedure" },
 ];
 const respond = (id, result) => console.log(JSON.stringify({ jsonrpc: "2.0", id, result }));
 const tool = (id, data, isError = false) =>
@@ -19,8 +22,13 @@ input.on("line", (line) => {
   const { id, method, params } = JSON.parse(line);
   if (id === undefined) return;
   if (method === "initialize") {
+    if (params.protocolVersion !== "2025-11-25") {
+      return console.log(JSON.stringify({
+        jsonrpc: "2.0", id, error: { code: -32601, message: "Method not found: initialize" },
+      }));
+    }
     return respond(id, {
-      protocolVersion: "2025-06-18", capabilities: { tools: {} },
+      protocolVersion: params.protocolVersion, capabilities: { tools: {} },
       serverInfo: { name: "Genexus18MCP fixture", version: "4.8.0" },
     });
   }
@@ -44,10 +52,54 @@ input.on("line", (line) => {
   if (name === "genexus_whoami") return tool(id, { geneXus: { version: "18 U16" } });
   if (scenario === "offline") process.exit(0);
   if (scenario === "invalid") return tool(id, { unexpected: true });
+  if (scenario === "indexing") {
+    return tool(id, { status: "Indexing", code: "IndexNotReady", retryAfterMs: 5000 });
+  }
   if (scenario === "backend-error") {
     return tool(id, { status: "error", error: { code: "IndexNotReady", message: "/private/KB" } }, true);
   }
+  if (["writes", "write-race", "write-unconfirmed"].includes(scenario)) {
+    if (name === "genexus_create" && args.action === "object" && args.type === "Procedure" && !created) {
+      created = true;
+      return tool(id, { status: "ok", result: { id: "42", name: args.name, type: "Procedure" } });
+    }
+    if (name === "genexus_read" && created && args.path === "Root Module/Example" && args.part === undefined) {
+      return tool(id, { name: "Example", identity: { guid: "guid-new", entityId: 42 } });
+    }
+    if (name === "genexus_read" && created && args.guid === "guid-new" && args.part === "Source") {
+      return tool(id, { source, versionToken: String(version) });
+    }
+    if (name === "genexus_edit" && created && args.name === "guid-new" && args.mode === "full"
+        && args.part === "Source" && args.verifyMode === "exact" && args.requireObjectSave === true && args.confirm === true) {
+      if (scenario === "write-race") {
+        source = "// outro cliente";
+        version++;
+      }
+      if (args.expectedVersion !== String(version)) {
+        return tool(id, { status: "error", error: { code: "StaleObject" } }, true);
+      }
+      source = scenario === "write-unconfirmed" ? "// alterado pelo backend"
+        : args.content && !args.content.endsWith("\n") ? args.content + "\n" : args.content;
+      version++;
+      return tool(id, { status: "ok", code: "WriteApplied", saved: true,
+        verified: scenario === "write-unconfirmed" || source === args.content,
+        result: { sdkSaveCompleted: true, objectSaved: true } });
+    }
+  }
   if (name === "genexus_read") {
+    if (scenario === "transaction" && args.type === "Transaction" && args.part === "Structure" && args.limit === 0) {
+      const parts = {
+        "guid-a": "CustomerId* : NUMERIC(4)\r\nItem\r\n{\r\n  ItemId* : NUMERIC(4)\r\n  ItemName : CHARACTER(20)\r\n}\r\nCustomerName : CHARACTER(20)",
+        "Sales/Customer": "SalesCustomerId* : NUMERIC(4)",
+        "Sales/Empty": "",
+        "Sales/Invalid": "RecordId* : NUMERIC(4)\nItem\n{\n  ItemId* : NUMERIC(4)",
+      };
+      if (args.path === "Sales/Truncated") {
+        return tool(id, { _meta: { truncated: { reason: "response_exceeded_cap" } } });
+      }
+      const source = parts[args.guid ?? args.path];
+      if (source !== undefined) return tool(id, { part: "Structure", isEmpty: source === "", source, isBase64: false });
+    }
     if (args.part !== "Source" || args.guid !== "guid-b") {
       return tool(id, { status: "error", error: { code: "ObjectNotFound" } }, true);
     }
@@ -70,7 +122,7 @@ input.on("line", (line) => {
   if (name === "genexus_query" && args.limit > 1) {
     return tool(id, { isTruncated: true, hasMore: true, nextCursor: "cursor-for-unreturned-row", results: [rows[0]] });
   }
-  const matches = args.pathPrefix ? rows.filter((row) => args.pathPrefix === row.module) : rows;
+  const matches = args.pathPrefix ? rows.filter((row) => args.pathPrefix === (row.parentPath ?? row.module)) : rows;
   const from = name === "genexus_query" ? (args.cursor ? 1 : 0) : args.offset;
   const hasMore = from + args.limit < matches.length;
   return tool(id, { status: "ok", result: {
